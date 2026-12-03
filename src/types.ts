@@ -38,7 +38,6 @@ export interface AppSettings {
   monthlyBudget: number;
   currency: CurrencyCode;
   darkMode: boolean;
-  isProPreview: boolean;
 }
 
 export interface AdvisorTip {

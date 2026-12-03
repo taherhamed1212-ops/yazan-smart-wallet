@@ -1,51 +1,18 @@
-import { getTodayISO } from '../utils/format';
+import { requireSupabase } from './supabase';
 
-export const FREE_DAILY_AI_LIMIT = 3;
-const QUOTA_STORAGE_KEY = 'masarifi_ai_quota_v1';
+export const FREE_MONTHLY_AI_LIMIT = 5;
 
-interface DailyQuotaState {
-  date: string;
-  count: number;
+export interface AIQuotaState {
+  remaining: number;
+  isPro: boolean;
 }
 
-export function getDailyAIQuotaState(): DailyQuotaState {
-  const today = getTodayISO();
-  try {
-    const raw = localStorage.getItem(QUOTA_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<DailyQuotaState>;
-      if (parsed.date === today && typeof parsed.count === 'number' && parsed.count >= 0) {
-        return { date: today, count: parsed.count };
-      }
-    }
-  } catch {
-    // ignore storage read errors
+export async function getAIQuota(): Promise<AIQuotaState> {
+  const { data, error } = await requireSupabase().rpc('use_ai_quota', { p_consume: false });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row.remaining !== 'number' || typeof row.is_pro !== 'boolean') {
+    throw new Error('تعذر قراءة حالة باقة الذكاء الاصطناعي.');
   }
-  const fresh: DailyQuotaState = { date: today, count: 0 };
-  saveDailyAIQuotaState(fresh);
-  return fresh;
-}
-
-function saveDailyAIQuotaState(state: DailyQuotaState): void {
-  try {
-    localStorage.setItem(QUOTA_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore storage write errors
-  }
-}
-
-export function getRemainingFreeAIRequests(isPro: boolean): number {
-  if (isPro) return Infinity;
-  const current = getDailyAIQuotaState();
-  return Math.max(0, FREE_DAILY_AI_LIMIT - current.count);
-}
-
-export function consumeAIRequest(): DailyQuotaState {
-  const current = getDailyAIQuotaState();
-  const next: DailyQuotaState = {
-    date: getTodayISO(),
-    count: current.count + 1,
-  };
-  saveDailyAIQuotaState(next);
-  return next;
+  return { remaining: row.remaining, isPro: row.is_pro };
 }

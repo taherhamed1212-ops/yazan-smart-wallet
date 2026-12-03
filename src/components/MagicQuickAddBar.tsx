@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, ArrowLeft, Loader2, CheckCircle2, RotateCcw, Camera } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { requestAI } from '../services/aiRequest';
 import type { CurrencyCode, ExpenseCategory, TransactionType } from '../types';
 import { formatAmount, getTodayISO } from '../utils/format';
 
@@ -33,7 +34,7 @@ interface MagicQuickAddBarProps {
   currency: CurrencyCode;
   isPro: boolean;
   remainingAIRequests: number;
-  dailyLimit: number;
+  monthlyLimit: number;
   onQuotaBlocked: () => void;
   onAIConsumed: () => void;
   onQuickAdd: (data: {
@@ -52,7 +53,7 @@ export const MagicQuickAddBar: React.FC<MagicQuickAddBarProps> = ({
   currency,
   isPro,
   remainingAIRequests,
-  dailyLimit,
+  monthlyLimit,
   onQuotaBlocked,
   onAIConsumed,
   onQuickAdd,
@@ -104,16 +105,7 @@ export const MagicQuickAddBar: React.FC<MagicQuickAddBarProps> = ({
     setErrorMsg('');
 
     try {
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'quick-parse', text: cleaned }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'تعذر فهم العبارة. حاول كتابة الوصف والمبلغ بوضوح.');
-      }
+      const data = await requestAI({ action: 'quick-parse', text: cleaned });
 
       const newId = onQuickAdd({
         type: data.type === 'income' ? 'income' : 'expense',
@@ -192,20 +184,11 @@ export const MagicQuickAddBar: React.FC<MagicQuickAddBarProps> = ({
       const image = await compressReceiptImage(file);
       if (!image.data) throw new Error('تعذر تجهيز الصورة للتحليل.');
 
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'quick-parse',
-          image: image.data,
-          mimeType: image.mimeType,
-        }),
+      const data = await requestAI({
+        action: 'quick-parse',
+        image: image.data,
+        mimeType: image.mimeType,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'تعذر قراءة الفاتورة أو الإيصال.');
-      }
 
       const amount = Number(data.amount);
       if (!Number.isFinite(amount) || amount <= 0) {
@@ -403,7 +386,7 @@ export const MagicQuickAddBar: React.FC<MagicQuickAddBarProps> = ({
           <span className="font-num tabular-nums">
             {isPro
               ? 'الذكاء الاصطناعي: غير محدود'
-              : `المتبقي اليوم: ${remainingAIRequests} من ${dailyLimit}`}
+              : `المتبقي هذا الشهر: ${remainingAIRequests} من ${monthlyLimit}`}
           </span>
         </div>
       </div>

@@ -10,7 +10,9 @@ import {
   Moon,
   AlertTriangle,
   Crown,
+  LogOut,
 } from 'lucide-react';
+import { AuthScreen } from './components/AuthScreen';
 import { AdSenseBanner } from './components/AdSenseBanner';
 import { ExpensePieChart } from './components/ExpensePieChart';
 import { FinancialTipsView } from './components/FinancialTipsView';
@@ -30,10 +32,10 @@ import { TransactionModal } from './components/TransactionModal';
 import { TransactionsSection } from './components/TransactionsSection';
 import { createInitialGoals, createInitialTransactions, DEFAULT_SETTINGS } from './constants';
 import {
-  consumeAIRequest,
-  FREE_DAILY_AI_LIMIT,
-  getRemainingFreeAIRequests,
+  FREE_MONTHLY_AI_LIMIT,
+  getAIQuota,
 } from './services/aiQuota';
+import { isSupabaseConfigured, requireSupabase } from './services/supabase';
 import {
   loadCachedAdvisor,
   loadGoals,
@@ -45,6 +47,7 @@ import {
   saveRecurringExpenses,
   saveSettings,
   saveTransactions,
+  setStorageUserId,
 } from './services/storage';
 import type {
   AdvisorResponse,
@@ -62,6 +65,13 @@ import { getMonthKey, synchronizeRecurringExpenses } from './utils/recurring';
 import { computeStreakAndMotivation } from './utils/streak';
 
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<{ id: string; email: string } | null>(null);
+  const [authError, setAuthError] = useState('');
+  const [dataLoadError, setDataLoadError] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [isPro, setIsPro] = useState(false);
+  const [remainingAIRequests, setRemainingAIRequests] = useState(FREE_MONTHLY_AI_LIMIT);
   const [isReady, setIsReady] = useState(false);
   const [activeTab, setActiveTab] = useState<TabView>('dashboard');
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -83,18 +93,66 @@ export default function App() {
   const [proLimitTrigger, setProLimitTrigger] = useState(false);
   const [sharePayload, setSharePayload] = useState<SharePayload | null>(null);
   const [activeLegalPage, setActiveLegalPage] = useState<LegalPageId | null>(null);
-  const [quotaTick, setQuotaTick] = useState(0);
 
-  // Initial load from IndexedDB / LocalStorage
   useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setAuthReady(true);
+      return;
+    }
+
     let mounted = true;
+    const client = requireSupabase();
+    const { data: authListener } = client.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setAuthUser(session?.user ? { id: session.user.id, email: session.user.email ?? '' } : null);
+      setIsReady(false);
+      setAuthReady(true);
+      setAuthError('');
+    });
+
+    void client.auth.getSession().then(({ data, error }) => {
+      if (error) throw error;
+      if (!mounted) return;
+      const user = data.session?.user;
+      setAuthUser(user ? { id: user.id, email: user.email ?? '' } : null);
+      setIsReady(false);
+      setAuthReady(true);
+    }).catch((error: unknown) => {
+      if (!mounted) return;
+      setAuthError(error instanceof Error ? error.message : 'تعذر التحقق من جلسة الدخول.');
+      setAuthReady(true);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load a separate cloud data set for each authenticated account.
+  useEffect(() => {
+    if (!authUser) {
+      setStorageUserId(null);
+      setIsReady(false);
+      setTransactions([]);
+      setRecurringExpenses([]);
+      setGoals([]);
+      setCachedAdvisor(null);
+      return;
+    }
+
+    let mounted = true;
+    setIsReady(false);
+    setDataLoadError('');
+    setStorageUserId(authUser.id);
     Promise.all([
       loadTransactions(),
       loadSettings(),
       loadCachedAdvisor(),
       loadGoals(),
       loadRecurringExpenses(),
-    ]).then(([loadedTx, loadedSettings, loadedAdvisor, loadedGoals, loadedRecurringExpenses]) => {
+      getAIQuota(),
+    ]).then(([loadedTx, loadedSettings, loadedAdvisor, loadedGoals, loadedRecurringExpenses, quota]) => {
       if (!mounted) return;
       const synchronized = synchronizeRecurringExpenses(loadedTx, loadedRecurringExpenses);
       setTransactions(synchronized.transactions);
@@ -106,11 +164,26 @@ export default function App() {
       setSettings(loadedSettings);
       setCachedAdvisor(loadedAdvisor);
       setGoals(loadedGoals);
+      setIsPro(quota.isPro);
+      setRemainingAIRequests(quota.remaining);
+      setIsReady(true);
+    }).catch((error: unknown) => {
+      if (!mounted) return;
+      setDataLoadError(error instanceof Error ? error.message : 'تعذر تحميل بيانات الحساب.');
       setIsReady(true);
     });
     return () => {
       mounted = false;
     };
+  }, [authUser?.id]);
+
+  useEffect(() => {
+    const showStorageError = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      setSyncError(message || 'تعذر حفظ البيانات في السحابة.');
+    };
+    window.addEventListener('app-storage-error', showStorageError);
+    return () => window.removeEventListener('app-storage-error', showStorageError);
   }, []);
 
   useEffect(() => {
@@ -357,13 +430,39 @@ export default function App() {
   };
 
   const handleAIConsumed = () => {
-    consumeAIRequest();
-    setQuotaTick((n) => n + 1);
+    void getAIQuota().then((quota) => {
+      setIsPro(quota.isPro);
+      setRemainingAIRequests(quota.remaining);
+    }).catch((error: unknown) => {
+      setSyncError(error instanceof Error ? error.message : 'تعذر تحديث حد الاستخدام الشهري.');
+    });
   };
 
   const openProUpgrade = (fromLimit = false) => {
     setProLimitTrigger(fromLimit);
     setIsProModalOpen(true);
+  };
+
+  useEffect(() => {
+    const handleQuotaReached = () => openProUpgrade(true);
+    const handleQuotaUpdated = (event: Event) => {
+      const quota = (event as CustomEvent<{ remaining: number; isPro: boolean }>).detail;
+      if (typeof quota?.remaining === 'number' && typeof quota.isPro === 'boolean') {
+        setRemainingAIRequests(quota.remaining);
+        setIsPro(quota.isPro);
+      }
+    };
+    window.addEventListener('ai-quota-reached', handleQuotaReached);
+    window.addEventListener('ai-quota-updated', handleQuotaUpdated);
+    return () => {
+      window.removeEventListener('ai-quota-reached', handleQuotaReached);
+      window.removeEventListener('ai-quota-updated', handleQuotaUpdated);
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    const { error } = await requireSupabase().auth.signOut();
+    if (error) setAuthError(error.message);
   };
 
   // Financial Metrics
@@ -412,11 +511,6 @@ export default function App() {
     [transactions, settings.monthlyBudget]
   );
 
-  const remainingAIRequests = useMemo(() => {
-    void quotaTick;
-    return getRemainingFreeAIRequests(settings.isProPreview);
-  }, [settings.isProPreview, quotaTick]);
-
   const navItems: Array<{
     id: TabView;
     label: string;
@@ -442,7 +536,7 @@ export default function App() {
     setIsTxModalOpen(true);
   };
 
-  if (!isReady) {
+  if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="text-center">
@@ -453,6 +547,38 @@ export default function App() {
             جاري تحميل يَزَن - مساعدك المالي الذكي...
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (!isSupabaseConfigured) {
+    return (
+      <AuthScreen configurationError="أضف رابط مشروع Supabase ومفتاح anon/publishable إلى متغيري VITE_SUPABASE_URL وVITE_SUPABASE_ANON_KEY، ثم أعد تشغيل التطبيق." />
+    );
+  }
+  if (authError) return <AuthScreen configurationError={authError} />;
+  if (!authUser) return <AuthScreen />;
+  if (dataLoadError) {
+    return (
+      <main dir="rtl" className="flex min-h-screen items-center justify-center bg-slate-50 p-5 dark:bg-slate-950">
+        <section className="max-w-lg rounded-2xl border border-rose-200 bg-white p-6 text-center dark:border-rose-900 dark:bg-slate-900">
+          <p role="alert" className="text-sm leading-6 text-rose-700 dark:text-rose-300">
+            تعذر تحميل بيانات الحساب: {dataLoadError}
+          </p>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            تأكد من تشغيل ملف supabase/schema.sql في SQL Editor ثم أعد تحميل الصفحة.
+          </p>
+          <button type="button" onClick={() => void handleSignOut()} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white dark:bg-emerald-600">
+            تسجيل الخروج
+          </button>
+        </section>
+      </main>
+    );
+  }
+  if (!isReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <p className="text-sm font-bold text-slate-700 dark:text-slate-300">جاري تحميل بيانات حسابك...</p>
       </div>
     );
   }
@@ -518,7 +644,7 @@ export default function App() {
 
           <AdSenseBanner
             placement="sidebar"
-            isProHidden={settings.isProPreview}
+            isProHidden={isPro}
             onUpgradeClick={() => openProUpgrade(false)}
           />
         </div>
@@ -542,6 +668,18 @@ export default function App() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden max-w-36 truncate text-xs text-slate-500 sm:inline dark:text-slate-400">
+                {authUser?.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                aria-label="تسجيل الخروج"
+                title="تسجيل الخروج"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
               <div className="lg:hidden">
                 <PWAInstallButton variant="compact" />
               </div>
@@ -571,14 +709,20 @@ export default function App() {
 
         {/* Main Viewport */}
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-5 sm:px-6 lg:py-7">
+          {syncError && (
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
+              <span>{syncError}</span>
+              <button type="button" onClick={() => setSyncError('')} className="shrink-0 underline">إخفاء</button>
+            </div>
+          )}
           {activeTab === 'dashboard' && (
             <div className="space-y-5">
               {/* 1. Magic Quick-Add Bar */}
               <MagicQuickAddBar
                 currency={settings.currency}
-                isPro={settings.isProPreview}
+                isPro={isPro}
                 remainingAIRequests={remainingAIRequests}
-                dailyLimit={FREE_DAILY_AI_LIMIT}
+                monthlyLimit={FREE_MONTHLY_AI_LIMIT}
                 onQuotaBlocked={() => openProUpgrade(true)}
                 onAIConsumed={handleAIConsumed}
                 onQuickAdd={handleQuickAddTransaction}
@@ -900,9 +1044,9 @@ export default function App() {
               totalIncome={totalIncome}
               expensesByCategory={expensesByCategory}
               cachedAdvisor={cachedAdvisor}
-              isPro={settings.isProPreview}
+              isPro={isPro}
               remainingAIRequests={remainingAIRequests}
-              dailyLimit={FREE_DAILY_AI_LIMIT}
+              monthlyLimit={FREE_MONTHLY_AI_LIMIT}
               onQuotaBlocked={() => openProUpgrade(true)}
               onAIConsumed={handleAIConsumed}
               onAdvisorUpdate={handleAdvisorUpdate}
@@ -930,7 +1074,7 @@ export default function App() {
           {/* Reserved Bottom Google AdSense Banner */}
           <AdSenseBanner
             placement="bottom"
-            isProHidden={settings.isProPreview}
+            isProHidden={isPro}
             onUpgradeClick={() => openProUpgrade(false)}
           />
 
@@ -1023,13 +1167,12 @@ export default function App() {
       <ProUpgradeModal
         isOpen={isProModalOpen}
         currency={settings.currency}
-        isProPreview={settings.isProPreview}
+        isPro={isPro}
         limitReachedReason={proLimitTrigger}
         onClose={() => {
           setIsProModalOpen(false);
           setProLimitTrigger(false);
         }}
-        onActivatePreview={() => updateSettings({ isProPreview: true })}
       />
 
       {/* Share Achievement Card Modal */}

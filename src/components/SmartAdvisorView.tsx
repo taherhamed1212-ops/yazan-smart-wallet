@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lightbulb, RefreshCw, AlertCircle, WifiOff, ArrowLeft, Send, Bot, User } from 'lucide-react';
 import { CATEGORIES } from '../constants';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { requestAI } from '../services/aiRequest';
 import type { AdvisorResponse, CurrencyCode, ExpenseCategory, Transaction } from '../types';
 import { formatAmount } from '../utils/format';
 
@@ -15,7 +16,7 @@ interface SmartAdvisorViewProps {
   cachedAdvisor: AdvisorResponse | null;
   isPro: boolean;
   remainingAIRequests: number;
-  dailyLimit: number;
+  monthlyLimit: number;
   onQuotaBlocked: () => void;
   onAIConsumed: () => void;
   onAdvisorUpdate: (data: AdvisorResponse) => void;
@@ -32,7 +33,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
   cachedAdvisor,
   isPro,
   remainingAIRequests,
-  dailyLimit,
+  monthlyLimit,
   onQuotaBlocked,
   onAIConsumed,
   onAdvisorUpdate,
@@ -75,10 +76,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
         return { category: c.id, amount, percentage };
       }).filter((item) => item.amount > 0);
 
-      const response = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const payload = await requestAI({
           action: 'advisor-chat',
           question: cleanedQuestion,
           transactions: transactions.map((transaction) => ({
@@ -94,12 +92,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
           totalIncome,
           categoryBreakdown,
           history: messages,
-        }),
       });
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload?.error || 'تعذر الحصول على رد المستشار الذكي.');
-      }
       setMessages((current) => [
         ...current,
         { role: 'assistant', content: String(payload.answer || '') },
@@ -137,10 +130,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
         return { category: c.id, amount, percentage };
       }).filter((item) => item.amount > 0);
 
-      const response = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const payload = await requestAI({
           action: 'advisor',
           transactions: transactions.map((t) => ({
             type: t.type,
@@ -154,13 +144,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
           totalSpent,
           totalIncome,
           categoryBreakdown,
-        }),
       });
-
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload?.error || 'تعذر الاتصال بخدمة المستشار الذكي.');
-      }
 
       onAIConsumed();
       onAdvisorUpdate(payload as AdvisorResponse);
@@ -198,7 +182,7 @@ export const SmartAdvisorView: React.FC<SmartAdvisorViewProps> = ({
               <span className="font-num tabular-nums">
                 {isPro
                   ? 'استخدامات الذكاء الاصطناعي: غير محدودة'
-                  : `المتبقي اليوم: ${remainingAIRequests} من ${dailyLimit}`}
+                  : `المتبقي هذا الشهر: ${remainingAIRequests} من ${monthlyLimit}`}
               </span>
             </div>
           </div>

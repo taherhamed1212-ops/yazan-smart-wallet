@@ -93,7 +93,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   monthlyBudget: 8000,
   currency: 'SAR',
   darkMode: false,
-  isProPreview: false,
 };
 
 function getCurrentMonthDate(dayOffset: number): string {

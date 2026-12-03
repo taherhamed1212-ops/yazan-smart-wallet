@@ -6,10 +6,9 @@ import type { CurrencyCode } from '../types';
 interface ProUpgradeModalProps {
   isOpen: boolean;
   currency: CurrencyCode;
-  isProPreview: boolean;
+  isPro: boolean;
   limitReachedReason?: boolean;
   onClose: () => void;
-  onActivatePreview: () => void;
 }
 
 const PRO_FEATURES = [
@@ -23,12 +22,12 @@ const PRO_FEATURES = [
 export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   isOpen,
   currency,
-  isProPreview,
+  isPro,
   limitReachedReason = false,
   onClose,
-  onActivatePreview,
 }) => {
   const [billing, setBilling] = useState<'monthly' | 'annual'>('annual');
+  const [checkoutNotice, setCheckoutNotice] = useState('');
 
   if (!isOpen) return null;
 
@@ -54,7 +53,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
 
         {limitReachedReason && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed font-semibold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
-            وصلت إلى الحد اليومي المجاني (3 استخدامات للذكاء الاصطناعي اليوم). يمكنك مواصلة الإضافة اليدوية مجاناً، أو الترقية للنسخة الاحترافية (Pro) للحصول على استخدام غير محدود وتجربة خالية من الإعلانات.
+            استنفدت المحاولات المجانية الخمس لهذا الشهر. يمكنك مواصلة إضافة المعاملات يدوياً أو الترقية إلى Pro.
           </div>
         )}
 
@@ -133,26 +132,35 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
         </ul>
 
         <div className="mt-6 space-y-3">
-          {isProPreview ? (
+          {isPro ? (
             <div className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
               <ShieldCheck className="h-5 w-5" />
-              <span>تم تفعيل وضع المعاينة الاحترافية (بدون إعلانات)</span>
+              <span>اشتراك Pro مفعّل على حسابك</span>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => {
-                onActivatePreview();
-                onClose();
+                const checkoutUrl = import.meta.env.VITE_PRO_UPGRADE_URL;
+                if (checkoutUrl) {
+                  window.location.assign(checkoutUrl);
+                } else {
+                  setCheckoutNotice('بوابة الدفع غير مهيأة بعد. أضف VITE_PRO_UPGRADE_URL بعد ربط مزود الدفع.');
+                }
               }}
               className="w-full min-h-[48px] rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700"
             >
-              تجربة المزايا الاحترافية (إخفاء الإعلانات)
+              الترقية إلى Pro
             </button>
           )}
 
+          {checkoutNotice && (
+            <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-center text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+              {checkoutNotice}
+            </p>
+          )}
           <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-            جاهز للربط مع بوابات الدفع الإلكتروني واشتراكات المتاجر مستقبلاً.
+            يتطلب تفعيل الاشتراك إعداد رابط دفع موثوق وتحديث باقة المستخدم عبر خادم آمن.
           </p>
         </div>
       </div>

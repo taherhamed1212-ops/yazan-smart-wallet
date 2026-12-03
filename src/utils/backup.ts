@@ -163,10 +163,6 @@ export function parseAndValidateBackupJSON(rawText: string): {
         Number.isFinite(budget) && budget > 0 ? Math.round(budget) : DEFAULT_SETTINGS.monthlyBudget,
       currency: VALID_CURRENCIES.has(currencyRaw) ? currencyRaw : DEFAULT_SETTINGS.currency,
       darkMode: typeof rawSettings.darkMode === 'boolean' ? rawSettings.darkMode : DEFAULT_SETTINGS.darkMode,
-      isProPreview:
-        typeof rawSettings.isProPreview === 'boolean'
-          ? rawSettings.isProPreview
-          : DEFAULT_SETTINGS.isProPreview,
     };
   }
 
