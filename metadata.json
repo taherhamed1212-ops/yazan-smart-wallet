@@ -1,0 +1,6 @@
+{
+  "name": "مصاريفي الذكية",
+  "description": "تطبيق ويب تقدمي ذكي لإدارة المصاريف الشخصية والميزانية الشهرية وتحليل الإنفاق بالذكاء الاصطناعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
